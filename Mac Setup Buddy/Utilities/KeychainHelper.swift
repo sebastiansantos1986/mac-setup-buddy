@@ -2,210 +2,117 @@
 //  KeychainHelper.swift
 //  Mac Setup Buddy
 //
-//  Secure storage and retrieval of credentials using macOS Keychain
+//  Keychain storage for short-lived tokens.
+//
+//  Mac Setup Buddy no longer stores identity-provider passwords. Modern
+//  Microsoft 365 / Okta sign-in uses SSO and tokens, so a saved password adds
+//  risk without enabling anything. If a token has to be kept, it is stored as
+//  this-device-only and is not synced or migrated to another Mac.
 //
 
 import Foundation
 import Security
 
-class KeychainHelper {
+enum KeychainHelper {
     
-    // Keychain service identifier
-    private static let serviceName = "com.sebastiansantos.mac-setup-buddy.credentials"
+    // Keychain service identifiers
+    private static let tokenService = "com.sebastiansantos.mac-setup-buddy.token"
+    private static let legacyCredentialService = "com.sebastiansantos.mac-setup-buddy.credentials"
+    private static let legacyInternetServers = [
+        "login.microsoftonline.com",
+        "login.microsoft.com",
+        "outlook.office365.com",
+        "outlook.office.com",
+        "cloud.druva.com"
+    ]
     
-    // MARK: - Save Credentials
+    // MARK: - Tokens
     
-    /// Save username and password to Keychain
-    /// - Parameters:
-    ///   - username: The user's email/username
-    ///   - password: The user's password
+    /// Save a token (for example an OAuth refresh token) for an account.
     /// - Returns: True if saved successfully
     @discardableResult
-    static func saveCredentials(username: String, password: String) -> Bool {
-        // First, try to delete any existing entry
-        deleteCredentials(for: username)
-        
-        guard let passwordData = password.data(using: .utf8) else {
-            print("[Keychain] Failed to encode password")
+    static func saveToken(_ token: String, account: String, service: String? = nil) -> Bool {
+        guard let tokenData = token.data(using: .utf8) else {
+            print("[Keychain] Failed to encode token")
             return false
         }
+        
+        let serviceName = service ?? tokenService
+        deleteToken(account: account, service: serviceName)
         
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: username,
-            kSecValueData as String: passwordData,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
+            kSecAttrAccount as String: account,
+            kSecValueData as String: tokenData,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         
         let status = SecItemAdd(query as CFDictionary, nil)
-        
         if status == errSecSuccess {
-            print("[Keychain] Credentials saved for \(username)")
+            print("[Keychain] Token saved for \(account)")
             return true
-        } else {
-            print("[Keychain] Failed to save credentials: \(status)")
-            return false
         }
+        print("[Keychain] Failed to save token: \(status)")
+        return false
     }
     
-    // MARK: - Retrieve Credentials
-    
-    /// Retrieve password for a given username
-    /// - Parameter username: The username to look up
-    /// - Returns: The password if found, nil otherwise
-    static func getPassword(for username: String) -> String? {
+    /// Read a previously saved token.
+    static func readToken(account: String, service: String? = nil) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: username,
+            kSecAttrService as String: service ?? tokenService,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        
-        if status == errSecSuccess, let data = result as? Data {
-            let password = String(data: data, encoding: .utf8)
-            print("[Keychain] Retrieved credentials for \(username)")
-            return password
-        } else {
-            print("[Keychain] No credentials found for \(username)")
-            return nil
-        }
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
     }
     
-    // MARK: - Delete Credentials
-    
-    /// Delete stored credentials for a username
-    /// - Parameter username: The username to delete
+    /// Delete a saved token.
     /// - Returns: True if deleted or not found
     @discardableResult
-    static func deleteCredentials(for username: String) -> Bool {
+    static func deleteToken(account: String, service: String? = nil) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: username
-        ]
-        
-        let status = SecItemDelete(query as CFDictionary)
-        
-        if status == errSecSuccess || status == errSecItemNotFound {
-            print("[Keychain] Deleted credentials for \(username)")
-            return true
-        } else {
-            print("[Keychain] Failed to delete credentials: \(status)")
-            return false
-        }
-    }
-    
-    // MARK: - Check If Credentials Exist
-    
-    /// Check if credentials exist for a username
-    /// - Parameter username: The username to check
-    /// - Returns: True if credentials exist
-    static func hasCredentials(for username: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: username,
-            kSecReturnData as String: false
-        ]
-        
-        let status = SecItemCopyMatching(query as CFDictionary, nil)
-        return status == errSecSuccess
-    }
-    
-    // MARK: - Save to Internet Password (for app-specific access)
-    
-    /// Save credentials as Internet Password (accessible by specific apps)
-    /// - Parameters:
-    ///   - username: User email/username
-    ///   - password: User password
-    ///   - server: Server domain (e.g., "login.microsoftonline.com")
-    /// - Returns: True if saved successfully
-    @discardableResult
-    static func saveInternetPassword(username: String, password: String, server: String) -> Bool {
-        // Delete existing entry first
-        deleteInternetPassword(username: username, server: server)
-        
-        guard let passwordData = password.data(using: .utf8) else {
-            return false
-        }
-        
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassInternetPassword,
-            kSecAttrServer as String: server,
-            kSecAttrAccount as String: username,
-            kSecValueData as String: passwordData,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
-        ]
-        
-        let status = SecItemAdd(query as CFDictionary, nil)
-        
-        if status == errSecSuccess {
-            print("[Keychain] Internet password saved for \(server)")
-            return true
-        } else {
-            print("[Keychain] Failed to save internet password: \(status)")
-            return false
-        }
-    }
-    
-    /// Delete internet password entry
-    @discardableResult
-    static func deleteInternetPassword(username: String, server: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassInternetPassword,
-            kSecAttrServer as String: server,
-            kSecAttrAccount as String: username
+            kSecAttrService as String: service ?? tokenService,
+            kSecAttrAccount as String: account
         ]
         
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
     
-    // MARK: - Bulk Operations
+    // MARK: - Legacy Cleanup
     
-    /// Save credentials for multiple services at once
-    /// - Parameters:
-    ///   - username: User email/username
-    ///   - password: User password
-    ///   - servers: List of server domains
-    /// - Returns: Dictionary of server -> success status
-    static func saveCredentialsForServices(username: String, password: String, servers: [String]) -> [String: Bool] {
-        var results: [String: Bool] = [:]
+    /// Remove passwords saved by earlier versions of Mac Setup Buddy
+    /// (generic item plus Microsoft/Druva internet passwords).
+    @discardableResult
+    static func removeLegacyStoredPasswords(for username: String) -> Bool {
+        var allRemoved = true
         
-        for server in servers {
-            results[server] = saveInternetPassword(username: username, password: password, server: server)
+        let genericQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: legacyCredentialService,
+            kSecAttrAccount as String: username
+        ]
+        let genericStatus = SecItemDelete(genericQuery as CFDictionary)
+        allRemoved = allRemoved && (genericStatus == errSecSuccess || genericStatus == errSecItemNotFound)
+        
+        for server in legacyInternetServers {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassInternetPassword,
+                kSecAttrServer as String: server,
+                kSecAttrAccount as String: username
+            ]
+            let status = SecItemDelete(query as CFDictionary)
+            allRemoved = allRemoved && (status == errSecSuccess || status == errSecItemNotFound)
         }
         
-        // Also save to generic keychain
-        results["generic"] = saveCredentials(username: username, password: password)
-        
-        return results
-    }
-    
-    // MARK: - Microsoft-specific
-    
-    /// Save credentials for Microsoft services
-    static func saveMicrosoftCredentials(username: String, password: String) -> Bool {
-        let microsoftServers = [
-            "login.microsoftonline.com",
-            "login.microsoft.com",
-            "outlook.office365.com",
-            "outlook.office.com"
-        ]
-        
-        let results = saveCredentialsForServices(username: username, password: password, servers: microsoftServers)
-        return results.values.contains(true)
-    }
-    
-    // MARK: - Druva-specific
-    
-    /// Save credentials for Druva InSync
-    static func saveDruvaCredentials(username: String, password: String) -> Bool {
-        return saveInternetPassword(username: username, password: password, server: "cloud.druva.com")
+        return allRemoved
     }
 }
