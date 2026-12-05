@@ -47,9 +47,34 @@ enum SupportReportExporter {
         return try writeReport(report, prefix: "MacSetupBuddy_Completion_Report")
     }
 
+    /// Save the full activity log plus diagnostics as a plain-text file.
+    static func exportActivityLog(lines: [String], diagnosticInfo: String) throws -> URL {
+        var text = diagnosticInfo
+        text += "\n\n=== Full Activity Log ===\n"
+        text += lines.joined(separator: "\n")
+        text += "\n"
+        
+        let fileURL = try reportDirectory()
+            .appendingPathComponent("MacSetupBuddy_Activity_Log_\(fileTimestamp()).txt")
+        try text.write(to: fileURL, atomically: true, encoding: .utf8)
+        return fileURL
+    }
+
+    /// Where reports go: the user's Desktop, or /Library/Management/Logs when
+    /// running as root (root's Desktop is not visible to anyone).
+    private static func reportDirectory() throws -> URL {
+        let fileManager = FileManager.default
+        if geteuid() == 0 {
+            let logs = URL(fileURLWithPath: "/Library/Management/Logs", isDirectory: true)
+            try fileManager.createDirectory(at: logs, withIntermediateDirectories: true)
+            return logs
+        }
+        return fileManager.urls(for: .desktopDirectory, in: .userDomainMask).first
+            ?? fileManager.temporaryDirectory
+    }
+
     private static func writeReport(_ report: [String: String], prefix: String) throws -> URL {
-        let destination = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
+        let destination = try reportDirectory()
         let fileName = "\(prefix)_\(fileTimestamp()).json"
         let fileURL = destination.appendingPathComponent(fileName)
 

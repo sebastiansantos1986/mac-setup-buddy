@@ -61,6 +61,10 @@
         "oktaDomain": {
           "type": "string"
         },
+        "clientId": {
+          "type": "string",
+          "description": "Public OIDC client ID for the PKCE web sign-in. No client secret is used."
+        },
         "allowedDomains": {
           "type": "array",
           "items": {
@@ -93,7 +97,7 @@
         "accountType": {
           "type": "string",
           "enum": ["admin", "standard"],
-          "default": "admin"
+          "default": "standard"
         },
         "usernameFormat": {
           "type": "string",
@@ -220,8 +224,14 @@
               "appBundleId": { "type": "string" },
               "policyId": { "type": "string" },
               "policyTrigger": { "type": "string" },
-              "scriptPath": { "type": "string" },
-              "scriptContent": { "type": "string" },
+              "scriptPath": {
+                "type": "string",
+                "description": "Must be inside /Library/Management/MacSetupBuddy/scripts, owned by root and not group/world-writable."
+              },
+              "scriptContent": {
+                "type": "string",
+                "description": "Deprecated and never executed. Rejected by --validate-config outside preview mode and in remote configs."
+              },
               "url": { "type": "string" },
               "keychainService": { "type": "string" },
               "waitSeconds": { "type": "integer", "minimum": 0 },
@@ -265,7 +275,7 @@
         "finalPolicy": { "type": "string" },
         "jamfBinaryPath": {
           "type": "string",
-          "default": "/usr/local/bin/jamf"
+          "description": "Optional. Auto-detected from /usr/local/bin/jamf or /usr/local/jamf/bin/jamf when omitted."
         }
       }
     },

@@ -20,6 +20,21 @@ struct EmailInputView: View {
     @State private var formAppeared = false
     @State private var glowAnimation = false
     @State private var isFocused = false
+    @State private var validationMessage: String?
+
+    private func submit() {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("@") else {
+            validationMessage = "Please enter a valid email address."
+            return
+        }
+        guard config.isAllowedEmail(trimmed) else {
+            validationMessage = "Please use your work email address (\(config.normalizedAllowedDomains.joined(separator: ", ")))."
+            return
+        }
+        validationMessage = nil
+        completion(trimmed)
+    }
 
     var body: some View {
         ZStack {
@@ -138,6 +153,12 @@ struct EmailInputView: View {
                 .opacity(formAppeared ? 1 : 0)
                 .offset(y: formAppeared ? 0 : 10)
                 
+                if let validationMessage {
+                    Text(validationMessage)
+                        .font(Theme.Typography.caption())
+                        .foregroundColor(Theme.Status.error)
+                }
+                
                 Spacer(minLength: Theme.Spacing.sm)
                 
                 // Buttons
@@ -170,7 +191,7 @@ struct EmailInputView: View {
                     
                     // Continue button with gradient
                     Button(action: {
-                        completion(email)
+                        submit()
                     }) {
                         HStack(spacing: Theme.Spacing.xs) {
                             Text("Continue")

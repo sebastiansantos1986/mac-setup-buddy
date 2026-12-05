@@ -206,7 +206,9 @@ class OktaAuthManager: ObservableObject {
     }
     
     private func performPrimaryAuth(username: String, password: String) async throws -> OktaAuthResponse {
-        let url = URL(string: "https://\(oktaDomain)/api/v1/authn")!
+        guard let url = URL(string: "https://\(oktaDomain)/api/v1/authn") else {
+            throw OktaAuthError.networkError("Invalid Okta domain: \(oktaDomain)")
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -330,13 +332,14 @@ class OktaAuthManager: ObservableObject {
     
     private func triggerPushNotification(factor: OktaFactor) async {
         guard let stateToken = stateToken,
-              let verifyUrl = factor.links?.verify?.href else {
+              let verifyUrl = factor.links?.verify?.href,
+              let verifyURL = trustedOktaURL(verifyUrl) else {
             authState = .error("Unable to initiate MFA verification")
             return
         }
         
         do {
-            var request = URLRequest(url: URL(string: verifyUrl)!)
+            var request = URLRequest(url: verifyURL)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -362,14 +365,26 @@ class OktaAuthManager: ObservableObject {
             
             // Start polling for MFA completion
             mfaStatusMessage = "Push sent! Waiting for approval..."
-            await pollForMFACompletion(verifyUrl: verifyUrl)
+            await pollForMFACompletion(verifyURL: verifyURL)
             
         } catch {
             authState = .error("Failed to send push: \(error.localizedDescription)")
         }
     }
     
-    private func pollForMFACompletion(verifyUrl: String) async {
+    /// Only follow links that point back to the configured Okta domain over
+    /// HTTPS, so the state token is never sent anywhere else.
+    private func trustedOktaURL(_ string: String) -> URL? {
+        guard let url = URL(string: string),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              host == oktaDomain.lowercased() else {
+            return nil
+        }
+        return url
+    }
+    
+    private func pollForMFACompletion(verifyURL: URL) async {
         guard let stateToken = stateToken else { return }
         
         // Cancel any existing polling
@@ -384,7 +399,7 @@ class OktaAuthManager: ObservableObject {
                     // Wait 1 second between polls
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     
-                    var request = URLRequest(url: URL(string: verifyUrl)!)
+                    var request = URLRequest(url: verifyURL)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("application/json", forHTTPHeaderField: "Accept")

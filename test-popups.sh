@@ -1,4 +1,6 @@
 #!/bin/bash
+# blur_args/simulate_args intentionally expand to zero or more words.
+# shellcheck disable=SC2046
 
 # ============================================================================
 # Mac Setup Buddy - Popup Test Launcher
@@ -31,20 +33,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_NAME="Mac Setup Buddy"
 APP_BINARY="${MAC_SETUP_BUDDY_APP:-}"
 
-# Azure AD / Microsoft Graph Credentials
-#
-# These are intentionally blank by default so secrets are never committed.
-# For Jamf, pass the client secret as parameter 4. For local testing, export
-# the values before running this script.
-MS_GRAPH_CLIENT_ID="${MS_GRAPH_CLIENT_ID:-}"
-MS_GRAPH_TENANT_ID="${MS_GRAPH_TENANT_ID:-}"
-# MS_GRAPH_CLIENT_SECRET="${4:-}"
-MS_GRAPH_CLIENT_SECRET="${4:-${MS_GRAPH_CLIENT_SECRET:-}}"
-
 # Debug Mode
 #
-# Keep this true for popup/authentication testing. The launcher uses simulated
-# install data in debug mode and does not run production install commands.
+# Keep this true for popup/authentication testing. The launcher passes
+# --simulate in debug mode, so the install screen shows fake progress and no
+# Jamf policies run. With DEBUG_MODE=false the install screen runs real
+# `jamf policy` commands (requires root).
 DEBUG_MODE="${DEBUG_MODE:-true}"
 
 DEFAULT_BLUR="true"
@@ -155,6 +149,12 @@ blur_args() {
     fi
 }
 
+simulate_args() {
+    if [[ "$DEBUG_MODE" == "true" ]]; then
+        echo "--simulate"
+    fi
+}
+
 start_blur_background() {
     require_app
 
@@ -244,9 +244,6 @@ show_welcome() {
 show_auth() {
     if [[ "$DEBUG_MODE" == "true" ]]; then
         echo "Authentication popup test is using sample identity data."
-    elif [[ -z "$MS_GRAPH_CLIENT_ID" || -z "$MS_GRAPH_TENANT_ID" || -z "$MS_GRAPH_CLIENT_SECRET" ]]; then
-        echo "WARNING: Microsoft Graph credentials are not fully configured."
-        echo "Set MS_GRAPH_CLIENT_ID, MS_GRAPH_TENANT_ID, and MS_GRAPH_CLIENT_SECRET."
     fi
 
     launch_popup \
@@ -280,7 +277,7 @@ show_install() {
         --title "Software Deployment" \
         --subtitle "Installing required components" \
         --policies "$SAMPLE_POLICIES" \
-        --enableLogMonitor true
+        $(simulate_args)
 }
 
 show_error() {
@@ -353,7 +350,7 @@ show_all() {
     launch_popup_timed "Welcome" --screen welcome $(blur_args) --width "$UI_WIDTH_WELCOME" --height "$UI_HEIGHT_WELCOME"
     launch_popup_timed "Authentication" --screen auth $(blur_args) --width "$UI_WIDTH_AUTH" --height "$UI_HEIGHT_AUTH" --email "$SAMPLE_EMAIL"
     launch_popup_timed "Network Required" --screen network-check $(blur_args) --width "$UI_WIDTH_NETWORK" --height "$UI_HEIGHT_NETWORK" --network-hosts "$SAMPLE_NETWORK_HOSTS"
-    launch_popup_timed "Software Deployment" --screen install $(blur_args) --width "$UI_WIDTH_INSTALL" --height "$UI_HEIGHT_INSTALL" --policies "$SAMPLE_POLICIES"
+    launch_popup_timed "Software Deployment" --screen install $(blur_args) --width "$UI_WIDTH_INSTALL" --height "$UI_HEIGHT_INSTALL" --policies "$SAMPLE_POLICIES" $(simulate_args)
     launch_popup_timed "Error Recovery" --screen error $(blur_args) --width "$UI_WIDTH_ERROR" --height "$UI_HEIGHT_ERROR"
     launch_popup_timed "Setup Complete" --screen complete $(blur_args) --width "$UI_WIDTH_COMPLETE" --height "$UI_HEIGHT_COMPLETE" --userName "$SAMPLE_USER_NAME" --email "$SAMPLE_EMAIL" --department "$SAMPLE_DEPARTMENT" --title "$SAMPLE_TITLE" --assetTag "$SAMPLE_ASSET" --deviceName "$SAMPLE_DEVICE_NAME" --deviceModel "$SAMPLE_DEVICE_MODEL" --serialNumber "$SAMPLE_SERIAL" --osVersion "$SAMPLE_MACOS" --isEncrypted true
 

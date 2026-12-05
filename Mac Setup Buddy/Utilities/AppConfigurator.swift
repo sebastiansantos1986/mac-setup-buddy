@@ -2,8 +2,11 @@
 //  AppConfigurator.swift
 //  Mac Setup Buddy
 //
-//  Configures enterprise applications with user credentials
+//  Pre-fills enterprise applications with the user's email address
 //  Supports Microsoft Office 365, Druva InSync, and custom apps
+//
+//  Passwords are never stored. Microsoft 365 and Druva sign in through SSO,
+//  so only the email/domain hint is written.
 //
 
 import Foundation
@@ -55,34 +58,20 @@ class AppConfigurator {
             ])
         }
         
-        // Save to keychain for Microsoft services
-        KeychainHelper.saveMicrosoftCredentials(username: email, password: "")
+        // Clean up passwords saved by earlier versions
+        KeychainHelper.removeLegacyStoredPasswords(for: email)
         
         print("[AppConfigurator] Microsoft Office configured: \(success)")
         return success
     }
     
-    /// Configure Microsoft Office with full credentials (email + password)
-    @discardableResult
-    static func configureMicrosoftOffice(email: String, password: String) -> Bool {
-        // First do the basic config
-        let basicConfig = configureMicrosoftOffice(email: email)
-        
-        // Then save credentials to keychain for auto-fill
-        let keychainSave = KeychainHelper.saveMicrosoftCredentials(username: email, password: password)
-        
-        return basicConfig && keychainSave
-    }
-    
     // MARK: - Druva InSync Configuration
     
-    /// Configure Druva InSync with user credentials
-    /// - Parameters:
-    ///   - email: User's email address
-    ///   - password: User's password (optional, can be empty for SSO)
+    /// Configure Druva InSync with the user's email (sign-in happens through SSO)
+    /// - Parameter email: User's email address
     /// - Returns: True if configuration was successful
     @discardableResult
-    static func configureDruvaInSync(email: String, password: String = "") -> Bool {
+    static func configureDruvaInSync(email: String) -> Bool {
         print("[AppConfigurator] Configuring Druva InSync for \(email)")
         
         // Check if Druva InSync is installed
@@ -99,13 +88,8 @@ class AppConfigurator {
         
         guard inSyncPath != nil else {
             print("[AppConfigurator] Druva InSync not found at expected paths")
-            // Still save credentials to keychain for later activation
-            KeychainHelper.saveDruvaCredentials(username: email, password: password)
-            return true // Return true since credentials are saved
+            return false
         }
-        
-        // Save credentials to keychain
-        let keychainSave = KeychainHelper.saveDruvaCredentials(username: email, password: password)
         
         // Try to configure via command line if available
         let cliPath = "/Library/Application Support/inSync/inSync.app/Contents/MacOS/inSyncClient"
@@ -117,12 +101,12 @@ class AppConfigurator {
         }
         
         // Set defaults for Druva
-        runCommand("/usr/bin/defaults", arguments: [
+        let configured = runCommand("/usr/bin/defaults", arguments: [
             "write", "com.druva.inSync", "UserEmail", email
         ])
         
-        print("[AppConfigurator] Druva InSync configured: \(keychainSave)")
-        return keychainSave
+        print("[AppConfigurator] Druva InSync configured: \(configured)")
+        return configured
     }
     
     // MARK: - Generic App Configuration
@@ -250,25 +234,6 @@ class AppConfigurator {
             return exitCode == 0
         } catch {
             print("[AppConfigurator] Failed to run command: \(error)")
-            return false
-        }
-    }
-    
-    /// Run a shell script
-    /// - Parameter script: Shell script content
-    /// - Returns: True if script succeeded
-    @discardableResult
-    static func runScript(_ script: String) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = ["-c", script]
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            print("[AppConfigurator] Script failed: \(error)")
             return false
         }
     }

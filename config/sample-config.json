@@ -8,17 +8,26 @@
   },
   "authentication": {
     "oktaDomain": "example.okta.com",
-    "allowedDomains": ["example.com"],
+    "clientId": "0oaREPLACE_WITH_YOUR_CLIENT_ID",
+    "allowedDomains": [
+      "example.com"
+    ],
     "requireMFA": true
   },
+  "userCreation": {
+    "enabled": true,
+    "accountType": "standard"
+  },
   "ui": {
-    "previewMode": true,
+    "previewMode": false,
     "requireNetwork": true,
-    "networkCheckHosts": ["https://apple.com"],
+    "networkCheckHosts": [
+      "https://apple.com"
+    ],
     "defaultScreen": "welcome",
     "windowWidth": 1180,
     "windowHeight": 780,
-    "fullscreen": false,
+    "fullscreen": true,
     "showLanguageSelector": true,
     "showNetworkSelector": true
   },
@@ -61,7 +70,6 @@
     }
   ],
   "policies": {
-    "jamfBinaryPath": "/usr/local/bin/jamf",
     "finalPolicy": "setup-complete"
   },
   "completion": {
@@ -69,7 +77,7 @@
     "message": "Your Mac is ready to use."
   },
   "advanced": {
-    "debugMode": true,
+    "debugMode": false,
     "logPath": "/var/log/mac-setup-buddy.log",
     "bypassOnError": false
   }

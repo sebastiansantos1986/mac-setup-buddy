@@ -65,10 +65,16 @@ enum ConfigValidator {
             return result
         }
 
+        // previewMode is the only non-production mode; everything else is
+        // validated as a production deployment.
+        let isProduction = !(config.ui?.previewMode ?? false)
+
         validateBranding(config.branding, result: &result)
         validateUI(config.ui, result: &result)
-        validateAuthentication(config.authentication, result: &result)
-        validateSetupSteps(config.setupSteps, result: &result)
+        validateAuthentication(config.authentication, isProduction: isProduction, result: &result)
+        validateUserCreation(config.userCreation, result: &result)
+        validateSetupSteps(config.setupSteps, isProduction: isProduction, result: &result)
+        validateAdvanced(config.advanced, result: &result)
 
         return result
     }
@@ -120,11 +126,20 @@ enum ConfigValidator {
         }
     }
 
-    private static func validateAuthentication(_ authentication: AuthenticationConfig?, result: inout ConfigValidationResult) {
-        guard let authentication else { return }
+    private static func validateAuthentication(_ authentication: AuthenticationConfig?, isProduction: Bool, result: inout ConfigValidationResult) {
+        guard let authentication else {
+            if isProduction {
+                result.warnings.append("No authentication section. The login screen refuses sign-in when no oktaDomain is configured.")
+            }
+            return
+        }
 
         if authentication.oktaDomain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.errors.append("authentication.oktaDomain cannot be empty.")
+        }
+
+        if let clientId = authentication.clientId, clientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result.errors.append("authentication.clientId cannot be empty when set.")
         }
 
         if authentication.sessionTimeout < 1 {
@@ -132,7 +147,27 @@ enum ConfigValidator {
         }
     }
 
-    private static func validateSetupSteps(_ steps: [SetupStepConfig]?, result: inout ConfigValidationResult) {
+    private static func validateUserCreation(_ userCreation: UserCreationConfig?, result: inout ConfigValidationResult) {
+        guard let userCreation, userCreation.enabled else { return }
+
+        if userCreation.accountType == .admin {
+            result.warnings.append("userCreation.accountType is \"admin\". New local accounts will be administrators; use \"standard\" unless admin rights are required.")
+        }
+    }
+
+    private static func validateAdvanced(_ advanced: AdvancedConfig?, result: inout ConfigValidationResult) {
+        guard let advanced else { return }
+
+        if advanced.debugMode {
+            result.warnings.append("advanced.debugMode is enabled. Disable it before production deployment.")
+        }
+
+        if advanced.bypassOnError {
+            result.warnings.append("advanced.bypassOnError is enabled. Failed steps will not block setup.")
+        }
+    }
+
+    private static func validateSetupSteps(_ steps: [SetupStepConfig]?, isProduction: Bool, result: inout ConfigValidationResult) {
         guard let steps else { return }
 
         var ids = Set<String>()
@@ -154,6 +189,35 @@ enum ConfigValidator {
 
             if step.type == .app, let appPath = step.action?.appPath {
                 validateOptionalFile(appPath, field: "setupSteps[\(step.id)].action.appPath", result: &result)
+            }
+
+            if let inline = step.action?.scriptContent, !inline.isEmpty {
+                let message = "setupSteps[\(step.id)].action.scriptContent is not supported and will not run. Deploy the script to \(ScriptStepRunner.allowedDirectory) and use scriptPath."
+                if isProduction {
+                    result.errors.append(message)
+                } else {
+                    result.warnings.append(message)
+                }
+            }
+
+            if step.type == .script {
+                if let scriptPath = step.action?.scriptPath, !scriptPath.isEmpty {
+                    let standardized = URL(fileURLWithPath: scriptPath).standardizedFileURL.path
+                    if !standardized.hasPrefix(ScriptStepRunner.allowedDirectory + "/") {
+                        result.errors.append("setupSteps[\(step.id)].action.scriptPath must be inside \(ScriptStepRunner.allowedDirectory).")
+                    }
+                } else if (step.action?.scriptContent ?? "").isEmpty {
+                    result.errors.append("setupSteps[\(step.id)] is a script step without action.scriptPath.")
+                }
+            }
+
+            if step.type == .policy,
+               (step.action?.policyTrigger ?? "").isEmpty, (step.action?.policyId ?? "").isEmpty {
+                result.errors.append("setupSteps[\(step.id)] is a policy step without action.policyTrigger or action.policyId.")
+            }
+
+            if step.type == .keychain {
+                result.warnings.append("setupSteps[\(step.id)] is a keychain step. Passwords are no longer stored; this step is skipped.")
             }
         }
     }

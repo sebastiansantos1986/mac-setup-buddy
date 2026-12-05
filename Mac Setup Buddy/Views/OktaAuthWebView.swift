@@ -58,14 +58,28 @@ struct OktaConfig {
         "https://\(domain)/oauth2/default/v1/logout"
     }
     
-    // Default configuration
-    static func defaultConfig(domain: String) -> OktaConfig {
-        OktaConfig(
+    static let defaultRedirectUri = "com.sebastiansantos.mac-setup-buddy://callback"
+    static let defaultScopes = ["openid", "profile", "email", "groups", "offline_access"]
+    
+    /// Build the OIDC configuration from the deployed settings
+    /// (authentication.oktaDomain + authentication.clientId, or
+    /// -oktaDomain / -oktaClientId). Returns nil when either is missing, so the
+    /// web sign-in cannot start with a placeholder client ID.
+    static func fromSettings(domain: String?, clientId: String?) -> OktaConfig? {
+        guard let domain = domain?.trimmingCharacters(in: .whitespacesAndNewlines), !domain.isEmpty,
+              let clientId = clientId?.trimmingCharacters(in: .whitespacesAndNewlines), !clientId.isEmpty else {
+            return nil
+        }
+        return OktaConfig(
             domain: domain,
-            clientId: "0oa1234567890abcdef",  // Replace with actual client ID
-            redirectUri: "com.sebastiansantos.mac-setup-buddy://callback",
-            scopes: ["openid", "profile", "email", "groups", "offline_access"]
+            clientId: clientId,
+            redirectUri: defaultRedirectUri,
+            scopes: defaultScopes
         )
+    }
+    
+    static func fromSettings(_ config: CommandLineConfig) -> OktaConfig? {
+        fromSettings(domain: config.oktaDomain, clientId: config.oktaClientId)
     }
 }
 
@@ -462,8 +476,8 @@ struct OktaAuthSheet: View {
         let config = OktaConfig(
             domain: oktaDomain,
             clientId: clientId,
-            redirectUri: "com.sebastiansantos.mac-setup-buddy://callback",
-            scopes: ["openid", "profile", "email", "groups", "offline_access"]
+            redirectUri: OktaConfig.defaultRedirectUri,
+            scopes: OktaConfig.defaultScopes
         )
         
         OktaAuthWebView(

@@ -16,7 +16,6 @@ struct CredentialInputView: View {
     // Form fields
     @State private var username: String = ""
     @State private var password: String = ""
-    @State private var saveToKeychain: Bool = true
     
     // App selection
     @State private var configureOffice: Bool = true
@@ -184,19 +183,13 @@ struct CredentialInputView: View {
                         )
                     }
                     
-                    // Keychain option
-                    HStack {
-                        Toggle(isOn: $saveToKeychain) {
-                            HStack(spacing: Theme.Spacing.xs) {
-                                Image(systemName: "key.fill")
-                                    .foregroundColor(Theme.Brand.primary)
-                                Text("Save to Keychain (recommended)")
-                                    .font(Theme.Typography.caption())
-                                    .foregroundColor(Theme.Text.secondary)
-                            }
-                        }
-                        .toggleStyle(CheckboxToggleStyle())
-                        
+                    // Passwords are not saved; apps sign in through SSO.
+                    HStack(spacing: Theme.Spacing.xs) {
+                        Image(systemName: "lock.shield.fill")
+                            .foregroundColor(Theme.Brand.primary)
+                        Text("Your password is only used to verify this sign-in and is not stored.")
+                            .font(Theme.Typography.caption())
+                            .foregroundColor(Theme.Text.secondary)
                         Spacer()
                     }
                 }
@@ -345,7 +338,7 @@ struct CredentialInputView: View {
             // Progress steps
             VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                 ProcessingStepRow(text: "Validating credentials...", isComplete: true)
-                ProcessingStepRow(text: "Saving to Keychain...", isComplete: saveToKeychain)
+                ProcessingStepRow(text: "Clearing previously saved passwords...", isComplete: true)
                 ProcessingStepRow(text: "Configuring Microsoft Office...", isComplete: false, isActive: configureOffice)
                 ProcessingStepRow(text: "Configuring Druva InSync...", isComplete: false, isActive: configureDruva)
             }
@@ -452,16 +445,11 @@ struct CredentialInputView: View {
         
         // Simulate async processing
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            processingMessage = "Saving to Keychain..."
+            processingMessage = "Clearing previously saved passwords..."
             
-            // Save to Keychain if enabled
-            if saveToKeychain {
-                let saved = KeychainHelper.saveCredentials(username: username, password: password)
-                if !saved {
-                    showError = true
-                    errorMessage = "Failed to save to Keychain"
-                }
-            }
+            // Earlier versions stored the password; remove it.
+            KeychainHelper.removeLegacyStoredPasswords(for: username)
+            password = ""
             
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 processingMessage = "Configuring applications..."
@@ -475,7 +463,7 @@ struct CredentialInputView: View {
                 }
                 
                 if configureDruva {
-                    let success = AppConfigurator.configureDruvaInSync(email: username, password: password)
+                    let success = AppConfigurator.configureDruvaInSync(email: username)
                     results.append(AppConfigResult(appName: "Druva InSync", success: success))
                 }
                 

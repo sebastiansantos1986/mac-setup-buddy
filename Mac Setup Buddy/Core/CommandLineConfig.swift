@@ -122,6 +122,35 @@ struct CommandLineConfig {
     var createLocalUser: Bool? = false           // Create local macOS user after Okta auth
     var helpContactInfo: String? = nil           // Contact info shown in Help dialog
     var allowedDomains: [String]? = nil          // Allowed email domains (e.g., ["company.com"])
+    var oktaClientId: String? = nil              // OIDC client ID for the PKCE web sign-in
+    var localAccountType: UserCreationConfig.AccountType = .standard  // Local account type (standard unless set to admin)
+
+    // Software deployment
+    var simulateInstalls: Bool = false           // Demo/test only: fake install progress (also on in previewMode)
+    var jamfBinaryPath: String? = nil            // Optional override; otherwise auto-detected
+    var policyTimeout: TimeInterval = 1800       // Per-policy timeout in seconds
+
+    // Diagnostics
+    var debugMode: Bool = false
+}
+
+// MARK: - Allowed Domains
+extension CommandLineConfig {
+    /// Normalized allowedDomains (lowercased, trimmed, no empties).
+    var normalizedAllowedDomains: [String] {
+        (allowedDomains ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+
+    /// True when allowedDomains is empty or the address's domain is on the list.
+    func isAllowedEmail(_ email: String) -> Bool {
+        let allowed = normalizedAllowedDomains
+        guard !allowed.isEmpty else { return true }
+
+        let parts = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "@")
+        return parts.count == 2 && allowed.contains(String(parts[1]))
+    }
 }
 
 // MARK: - Persistent Blur Actions

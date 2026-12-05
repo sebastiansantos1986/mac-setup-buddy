@@ -167,8 +167,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         case .progress:
             return AnyView(
-                InstallationProgressView(config: config, onComplete: {
-                    self.closeWindowOnly()
+                InstallationProgressView(config: config, onFinished: { succeeded in
+                    if succeeded {
+                        self.closeWindowOnly()
+                    } else {
+                        // At least one policy failed or was skipped.
+                        self.exitWithCode(ExitCode.failure.rawValue)
+                    }
                 })
             )
             

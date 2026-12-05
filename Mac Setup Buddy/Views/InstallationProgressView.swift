@@ -12,6 +12,14 @@
 //  - Full ErrorRecoveryView for critical failures
 //  - JAMF icon URL support via AsyncIcon
 //
+//  RUN MODES
+//  - jamf (default): runs each item with `jamf policy -event/-id` through
+//    JamfPolicyRunner and uses the real exit status. Requires root.
+//  - log monitor (-enableLogMonitor true): a root script runs the policies and
+//    writes <id>:RUNNING / <id>:COMPLETE / <id>:FAILED lines to the status log.
+//  - simulated: fake progress for previewMode or --simulate (demos/tests only).
+//  Any failed or skipped item means the run did not succeed (exit code 1).
+//
 
 import SwiftUI
 import AppKit
@@ -19,6 +27,27 @@ import AppKit
 struct InstallationProgressView: View {
     let config: CommandLineConfig
     var onComplete: (() -> Void)? = nil
+    /// Called instead of onComplete when set; the Bool is true only if every item installed.
+    var onFinished: ((Bool) -> Void)? = nil
+    
+    private enum RunMode {
+        case jamf
+        case logMonitor
+        case simulated
+    }
+    
+    private var runMode: RunMode {
+        if config.previewMode || config.simulateInstalls { return .simulated }
+        if config.enableLogMonitor { return .logMonitor }
+        return .jamf
+    }
+    
+    private var hasFailures: Bool {
+        items.contains { $0.status == .failed }
+    }
+    
+    @State private var policyTask: Task<Void, Never>?
+    @State private var notedMissingLog = false
     
     @State private var items: [InstallationItem] = []
     @State private var overallProgress: Double = 0.0
@@ -562,7 +591,10 @@ struct InstallationProgressView: View {
                         }
                     )
                 } else if overallProgress >= 1.0 {
-                    AllCompleteCard(skippedCount: skippedItems.count)
+                    AllCompleteCard(
+                        skippedCount: skippedItems.count,
+                        failedCount: items.filter { $0.status == .failed }.count
+                    )
                 } else {
                     WaitingCard()
                 }
@@ -649,15 +681,20 @@ struct InstallationProgressView: View {
             skipCurrentPolicy()
             
         case .contactIT:
-            // Open default email client with pre-filled info
-            let subject = "Mac Setup Buddy Issue - \(items[currentItemIndex].name)"
-            let body = generateDiagnosticInfo()
-            if let url = URL(string: "mailto:it-support@company.com?subject=\(subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")&body=\(body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")") {
-                NSWorkspace.shared.open(url)
-            }
+            contactIT()
             
         case .exportLogs:
-            activityLog.append("[EXPORT] Diagnostic logs exported to Desktop")
+            // ErrorRecoveryView has written the JSON error report; also save
+            // the full activity log so IT gets the complete history.
+            do {
+                let url = try SupportReportExporter.exportActivityLog(
+                    lines: activityLog,
+                    diagnosticInfo: generateDiagnosticInfo()
+                )
+                activityLog.append("[EXPORT] Activity log saved to \(url.path)")
+            } catch {
+                activityLog.append("[ERROR] Could not export the activity log: \(error.localizedDescription)")
+            }
             
         case .quit:
             cleanupTimers()
@@ -665,8 +702,62 @@ struct InstallationProgressView: View {
         }
     }
     
+    // MARK: - Contact IT
+    
+    private func contactIT() {
+        let itemName = currentItemIndex < items.count ? items[currentItemIndex].name : "Setup"
+        let subject = "Mac Setup Buddy Issue - \(itemName)"
+        let contact = config.helpContactInfo?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        
+        guard !contact.isEmpty else {
+            showContactAlert("Please contact your IT department for help.")
+            return
+        }
+        
+        if let email = Self.firstEmailAddress(in: contact) {
+            var components = URLComponents()
+            components.scheme = "mailto"
+            components.path = email
+            components.queryItems = [
+                URLQueryItem(name: "subject", value: subject),
+                URLQueryItem(name: "body", value: generateDiagnosticInfo())
+            ]
+            if let url = components.url, NSWorkspace.shared.open(url) {
+                return
+            }
+        } else if let url = URL(string: contact),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http" {
+            if NSWorkspace.shared.open(url) {
+                return
+            }
+        }
+        
+        // Phone numbers, ticket instructions, or no mail client: show the text.
+        showContactAlert(contact)
+    }
+    
+    private static func firstEmailAddress(in text: String) -> String? {
+        guard let range = text.range(of: "[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",
+                                     options: [.regularExpression, .caseInsensitive]) else {
+            return nil
+        }
+        return String(text[range])
+    }
+    
+    private func showContactAlert(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Contact IT Support"
+        alert.informativeText = message
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+    
     private func retryCurrentPolicy() {
         guard currentItemIndex < items.count else { return }
+        // A Jamf policy is still running; wait for its result first.
+        guard policyTask == nil else { return }
         
         retryCount += 1
         activityLog.append("[RETRY] Retrying \(items[currentItemIndex].name) (attempt \(retryCount)/\(maxRetries))")
@@ -689,11 +780,14 @@ struct InstallationProgressView: View {
                 reason: "Installation failed after \(maxRetries) attempts. You may skip this item or contact IT support."
             )
             items[currentItemIndex].status = .failed
+        } else if runMode == .jamf {
+            runCurrentJamfPolicy()
         }
     }
     
     private func skipCurrentPolicy() {
         guard currentItemIndex < items.count else { return }
+        guard policyTask == nil else { return }
         
         let skippedName = items[currentItemIndex].name
         skippedItems.append(items[currentItemIndex].policyUUID)
@@ -798,11 +892,16 @@ struct InstallationProgressView: View {
                 withAnimation {
                     showTimeoutWarning = true
                 }
-                activityLog.append("[WARNING] \(items[currentItemIndex].name) has been installing for over 10 minutes")
+                if currentItemIndex < items.count {
+                    activityLog.append("[WARNING] \(items[currentItemIndex].name) has been installing for over 10 minutes")
+                }
             }
             
-            // Check for stall (no progress change in 15 seconds)
-            if currentItemProgress == lastProgressValue {
+            // Check for stall (no progress change in 15 seconds).
+            // Not used for real Jamf runs: those report a real result or time out.
+            if runMode == .jamf {
+                secondsSinceProgressChange = 0
+            } else if currentItemProgress == lastProgressValue {
                 secondsSinceProgressChange += 1
                 if secondsSinceProgressChange >= 15 {
                     withAnimation {
@@ -862,6 +961,14 @@ struct InstallationProgressView: View {
     private func setupAndStart() {
         items = config.installationItems ?? defaultItems()
         activityLog.append("[START] Beginning JAMF policy installation")
+        switch runMode {
+        case .jamf:
+            activityLog.append("[INFO] Running Jamf policies directly")
+        case .logMonitor:
+            activityLog.append("[INFO] Following status log: \(logPath)")
+        case .simulated:
+            activityLog.append("[INFO] Simulated installs (preview/demo mode) - nothing is installed")
+        }
         activityLog.append("[INFO] Network: \(networkMonitor.connectionType.rawValue) - \(networkMonitor.isConnected ? "Connected" : "Disconnected")")
         
         if config.enableLogMonitor {
@@ -882,6 +989,9 @@ struct InstallationProgressView: View {
     }
     
     private func defaultItems() -> [InstallationItem] {
+        // Placeholder items exist only for previews and demos. A real run
+        // without --policies or setupSteps has nothing to install.
+        guard runMode == .simulated else { return [] }
         return [
             InstallationItem(policyUUID: UUID().uuidString, trigger: "default-rosetta", name: "Rosetta 2", description: "Apple Silicon Support", icon: "cpu", iconURL: nil, status: .pending, progress: 0.0),
             InstallationItem(policyUUID: UUID().uuidString, trigger: "default-office", name: "Microsoft Office", description: "Productivity Suite", icon: "doc.text.fill", iconURL: nil, status: .pending, progress: 0.0),
@@ -890,7 +1000,14 @@ struct InstallationProgressView: View {
     }
     
     private func startMonitoring() {
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty else {
+            if overallProgress < 1.0 {
+                activityLog.append("[WARNING] No policies were provided")
+                overallProgress = 1.0
+                finishRun()
+            }
+            return
+        }
         
         isProcessing = true
         
@@ -898,12 +1015,98 @@ struct InstallationProgressView: View {
         monitorTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
             guard !isPausedForNetwork else { return }
             
-            if config.enableLogMonitor {
+            switch runMode {
+            case .jamf:
+                advanceJamfProgressIndicator()
+            case .logMonitor:
                 checkPolicyStatus()
-            } else {
+            case .simulated:
                 simulateProgress()
             }
         }
+        
+        if runMode == .jamf {
+            runCurrentJamfPolicy()
+        }
+    }
+    
+    // MARK: - Jamf Orchestration
+    
+    /// Start the policy for the current item, one at a time.
+    private func runCurrentJamfPolicy() {
+        guard runMode == .jamf, policyTask == nil, !isPausedForNetwork,
+              currentItemIndex < items.count else { return }
+        
+        let index = currentItemIndex
+        let item = items[index]
+        
+        if item.status == .completed {
+            activityLog.append("✓ \(item.name) - Previously Installed")
+            moveToNextPolicy()
+            return
+        }
+        
+        items[index].status = .installing
+        currentItemProgress = max(currentItemProgress, 0.1)
+        items[index].progress = currentItemProgress
+        activityLog.append("[STARTING] \(item.name)")
+        
+        let target = JamfPolicyTarget(trigger: item.trigger)
+        let binaryPath = config.jamfBinaryPath
+        let timeout = config.policyTimeout
+        
+        policyTask = Task {
+            let result = await JamfPolicyRunner.run(target, binaryPath: binaryPath, timeout: timeout)
+            await MainActor.run {
+                finishJamfPolicy(at: index, result: result)
+            }
+        }
+    }
+    
+    private func finishJamfPolicy(at index: Int, result: ProcessResult) {
+        policyTask = nil
+        guard index < items.count, index == currentItemIndex else { return }
+        
+        let name = items[index].name
+        if result.succeeded {
+            items[index].status = .completed
+            items[index].progress = 1.0
+            currentItemProgress = 1.0
+            activityLog.append("✅ Successfully installed \(name)")
+            moveToNextPolicy()
+        } else {
+            items[index].status = .failed
+            items[index].progress = 0.0
+            activityLog.append("❌ Failed to install \(name): \(result.failureReason)")
+            if let detail = result.output
+                .split(separator: "\n")
+                .last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                activityLog.append("[ERROR] \(detail)")
+            }
+            currentError = .policyFailed(name: name, reason: result.failureReason)
+            updateOverallProgress()
+        }
+    }
+    
+    /// Jamf gives no progress while a policy runs; move the bar slowly so the
+    /// user can see work is happening. It never reaches 100% on its own.
+    private func advanceJamfProgressIndicator() {
+        guard currentItemIndex < items.count,
+              items[currentItemIndex].status == .installing,
+              currentItemProgress < 0.9 else { return }
+        currentItemProgress = min(currentItemProgress + 0.002, 0.9)
+        items[currentItemIndex].progress = currentItemProgress
+    }
+    
+    private func finishRun() {
+        let failed = items.filter { $0.status == .failed }.count
+        if failed > 0 {
+            activityLog.append("[COMPLETE] Finished with \(failed) item(s) failed or skipped")
+        } else {
+            activityLog.append("[COMPLETE] All policies processed successfully")
+        }
+        cleanupTimers()
+        startAutoClose()
     }
     
     private func simulateProgress() {
@@ -930,11 +1133,7 @@ struct InstallationProgressView: View {
         
         if allComplete && overallProgress < 1.0 {
             overallProgress = 1.0
-            activityLog.append("[COMPLETE] All policies processed successfully")
-            monitorTimer?.invalidate()
-            elapsedTimer?.invalidate()
-            statusMessageTimer?.invalidate()
-            startAutoClose()
+            finishRun()
             return
         }
         
@@ -985,8 +1184,10 @@ struct InstallationProgressView: View {
                     items[currentItemIndex].progress = currentItemProgress
                 }
             }
-        } else {
-            simulateProgress()
+        } else if !notedMissingLog {
+            // Never fake progress in a real run: wait for the status log.
+            notedMissingLog = true
+            activityLog.append("[WAITING] Status log not found yet: \(logPath)")
         }
         
         updateOverallProgress()
@@ -999,19 +1200,21 @@ struct InstallationProgressView: View {
         resetEngagementState()
         
         if currentItemIndex < items.count {
-            let nextItem = items[currentItemIndex]
-            
-            if nextItem.status != .completed {
-                items[currentItemIndex].status = .installing
-                currentItemProgress = 0.1
-                items[currentItemIndex].progress = currentItemProgress
-                activityLog.append("[STARTING] \(items[currentItemIndex].name)")
+            if runMode == .jamf {
+                runCurrentJamfPolicy()
+            } else {
+                let nextItem = items[currentItemIndex]
+                
+                if nextItem.status != .completed {
+                    items[currentItemIndex].status = .installing
+                    currentItemProgress = 0.1
+                    items[currentItemIndex].progress = currentItemProgress
+                    activityLog.append("[STARTING] \(items[currentItemIndex].name)")
+                }
             }
         } else {
             overallProgress = 1.0
-            activityLog.append("[COMPLETE] All policies processed successfully")
-            cleanupTimers()
-            startAutoClose()
+            finishRun()
         }
         
         updateOverallProgress()
@@ -1047,11 +1250,23 @@ struct InstallationProgressView: View {
     
     private func exitApplication() {
         cleanupTimers()
+        let succeeded = !hasFailures
         activityLog.append("[EXIT] Application closing")
+        
+        if let onFinished {
+            onFinished(succeeded)
+            return
+        }
+        
         onComplete?()
         
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            NSApplication.shared.terminate(nil)
+            if succeeded {
+                NSApplication.shared.terminate(nil)
+            } else {
+                // Let the calling script know that something did not install.
+                Darwin.exit(ExitCode.failure.rawValue)
+            }
         }
     }
     
@@ -1549,7 +1764,12 @@ struct EnhancedCurrentInstallationCard: View {
 
 struct AllCompleteCard: View {
     var skippedCount: Int = 0
+    var failedCount: Int = 0
     @State private var glowAnimation = false
+    
+    private var statusColor: Color {
+        failedCount > 0 ? Theme.Status.warning : Theme.Status.success
+    }
     
     var body: some View {
         VStack(spacing: Theme.Spacing.sm) {
@@ -1557,7 +1777,7 @@ struct AllCompleteCard: View {
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [Theme.Status.success.opacity(0.3), Color.clear],
+                            colors: [statusColor.opacity(0.3), Color.clear],
                             center: .center,
                             startRadius: 5,
                             endRadius: 40
@@ -1570,17 +1790,21 @@ struct AllCompleteCard: View {
                         value: glowAnimation
                     )
                 
-                Image(systemName: "checkmark.circle.fill")
+                Image(systemName: failedCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     .font(.system(size: 40))
-                    .foregroundColor(Theme.Status.success)
+                    .foregroundColor(statusColor)
             }
             .onAppear { glowAnimation = true }
             
-            Text("All installations complete!")
+            Text(failedCount > 0 ? "Finished with issues" : "All installations complete!")
                 .font(Theme.Typography.captionBold())
-                .foregroundColor(Theme.Status.success)
+                .foregroundColor(statusColor)
             
-            if skippedCount > 0 {
+            if failedCount > 0 {
+                Text("\(failedCount) item(s) were not installed")
+                    .font(Theme.Typography.caption())
+                    .foregroundColor(Theme.Status.warning)
+            } else if skippedCount > 0 {
                 Text("\(skippedCount) item(s) were skipped")
                     .font(Theme.Typography.caption())
                     .foregroundColor(Theme.Status.warning)

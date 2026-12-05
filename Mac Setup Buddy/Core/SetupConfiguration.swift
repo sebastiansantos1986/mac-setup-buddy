@@ -93,6 +93,7 @@ struct BrandingConfig: Codable {
 // MARK: - Authentication Configuration
 struct AuthenticationConfig: Codable {
     var oktaDomain: String
+    var clientId: String?            // OIDC client ID used by the PKCE web sign-in
     var allowedDomains: [String]?
     var requireMFA: Bool = true
     var allowPasswordAuth: Bool = false
@@ -100,14 +101,16 @@ struct AuthenticationConfig: Codable {
 
     enum CodingKeys: String, CodingKey {
         case oktaDomain
+        case clientId
         case allowedDomains
         case requireMFA
         case allowPasswordAuth
         case sessionTimeout
     }
 
-    init(oktaDomain: String, allowedDomains: [String]? = nil, requireMFA: Bool = true, allowPasswordAuth: Bool = false, sessionTimeout: Int = 60) {
+    init(oktaDomain: String, clientId: String? = nil, allowedDomains: [String]? = nil, requireMFA: Bool = true, allowPasswordAuth: Bool = false, sessionTimeout: Int = 60) {
         self.oktaDomain = oktaDomain
+        self.clientId = clientId
         self.allowedDomains = allowedDomains
         self.requireMFA = requireMFA
         self.allowPasswordAuth = allowPasswordAuth
@@ -117,6 +120,7 @@ struct AuthenticationConfig: Codable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         oktaDomain = try values.decode(String.self, forKey: .oktaDomain)
+        clientId = try values.decodeIfPresent(String.self, forKey: .clientId)
         allowedDomains = try values.decodeIfPresent([String].self, forKey: .allowedDomains)
         requireMFA = try values.decodeIfPresent(Bool.self, forKey: .requireMFA) ?? true
         allowPasswordAuth = try values.decodeIfPresent(Bool.self, forKey: .allowPasswordAuth) ?? false
@@ -127,7 +131,7 @@ struct AuthenticationConfig: Codable {
 // MARK: - User Creation Configuration
 struct UserCreationConfig: Codable {
     var enabled: Bool = true
-    var accountType: AccountType = .admin
+    var accountType: AccountType = .standard   // Admin accounts must be requested explicitly
     var usernameFormat: UsernameFormat = .firstDotLast
     var hideAdminAccount: Bool = true
     var syncPassword: Bool = true
@@ -161,7 +165,7 @@ struct UserCreationConfig: Codable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        accountType = try values.decodeIfPresent(AccountType.self, forKey: .accountType) ?? .admin
+        accountType = try values.decodeIfPresent(AccountType.self, forKey: .accountType) ?? .standard
         usernameFormat = try values.decodeIfPresent(UsernameFormat.self, forKey: .usernameFormat) ?? .firstDotLast
         hideAdminAccount = try values.decodeIfPresent(Bool.self, forKey: .hideAdminAccount) ?? true
         syncPassword = try values.decodeIfPresent(Bool.self, forKey: .syncPassword) ?? true
@@ -360,9 +364,9 @@ struct PoliciesConfig: Codable {
     var enrollmentPolicy: String?
     var postAuthPolicy: String?
     var finalPolicy: String?
-    var jamfBinaryPath: String = "/usr/local/bin/jamf"
+    var jamfBinaryPath: String?      // Optional; auto-detected when omitted
     
-    init(enrollmentPolicy: String? = nil, postAuthPolicy: String? = nil, finalPolicy: String? = nil, jamfBinaryPath: String = "/usr/local/bin/jamf") {
+    init(enrollmentPolicy: String? = nil, postAuthPolicy: String? = nil, finalPolicy: String? = nil, jamfBinaryPath: String? = nil) {
         self.enrollmentPolicy = enrollmentPolicy
         self.postAuthPolicy = postAuthPolicy
         self.finalPolicy = finalPolicy
@@ -443,9 +447,11 @@ class ConfigurationLoader {
     
     private init() {}
     
-    // Configuration search paths (in priority order)
+    static let preferenceDomain = "com.sebastiansantos.mac-setup-buddy"
+    
+    // JSON search paths (in priority order). MDM-managed preferences are read
+    // separately in loadFromManagedPreferences() and always win.
     private let configPaths = [
-        "/Library/Managed Preferences/com.sebastiansantos.mac-setup-buddy.plist",  // MDM managed
         "/Library/Application Support/Mac Setup Buddy/config.json",      // System-wide
         "~/Library/Application Support/Mac Setup Buddy/config.json",     // User-specific
         Bundle.main.path(forResource: "config", ofType: "json")     // Bundled default
@@ -453,6 +459,19 @@ class ConfigurationLoader {
     
     // Load configuration from first available source
     func loadConfiguration() -> SetupConfiguration {
+        if let config = loadConfigurationIfPresent() {
+            return config
+        }
+        
+        // 3. Return default configuration
+        log("Using default configuration")
+        return SetupConfiguration.default
+    }
+    
+    /// Same search order as loadConfiguration(), but returns nil instead of the
+    /// built-in defaults when nothing is deployed. Used at launch so that plain
+    /// command-line invocations keep their current behavior.
+    func loadConfigurationIfPresent() -> SetupConfiguration? {
         // 1. Try to load from MDM managed preferences
         if let config = loadFromManagedPreferences() {
             log("Loaded configuration from MDM managed preferences")
@@ -470,9 +489,7 @@ class ConfigurationLoader {
             }
         }
         
-        // 3. Return default configuration
-        log("Using default configuration")
-        return SetupConfiguration.default
+        return nil
     }
     
     // Load from remote URL
@@ -487,6 +504,12 @@ class ConfigurationLoader {
             do {
                 let decoder = JSONDecoder()
                 let config = try decoder.decode(SetupConfiguration.self, from: data)
+                // Never accept inline scripts from the network.
+                if config.containsInlineScripts {
+                    self.log("Rejected remote config: setupSteps contain scriptContent, which is not allowed from a remote source")
+                    completion(nil)
+                    return
+                }
                 self.log("Loaded configuration from remote URL")
                 completion(config)
             } catch {
@@ -508,19 +531,51 @@ class ConfigurationLoader {
         }
     }
     
-    // Load from MDM managed preferences (plist)
+    // Top-level keys an MDM configuration profile may set.
+    private static let managedKeys = [
+        "branding", "authentication", "userCreation", "ui",
+        "setupSteps", "policies", "completion", "advanced"
+    ]
+    
+    // Load from MDM managed preferences (configuration profile)
+    //
+    // UserDefaults.dictionaryRepresentation() also returns NSGlobalDomain and
+    // every other searched domain, so it is never empty and does not tell us
+    // whether a profile is installed. Read only the managed values instead:
+    // first the managed plist itself, then CFPreferences values that are
+    // forced (that is, set by a profile).
     private func loadFromManagedPreferences() -> SetupConfiguration? {
-        let domain = "com.sebastiansantos.mac-setup-buddy"
+        let domain = ConfigurationLoader.preferenceDomain
+        var managed: [String: Any] = [:]
         
-        guard let prefs = UserDefaults(suiteName: domain),
-              let dict = prefs.dictionaryRepresentation() as? [String: Any],
-              !dict.isEmpty else {
+        let managedPlistPath = "/Library/Managed Preferences/\(domain).plist"
+        if let plist = NSDictionary(contentsOfFile: managedPlistPath) as? [String: Any] {
+            for key in ConfigurationLoader.managedKeys {
+                if let value = plist[key] { managed[key] = value }
+            }
+        }
+        
+        if managed.isEmpty {
+            for key in ConfigurationLoader.managedKeys {
+                let cfKey = key as CFString
+                let cfDomain = domain as CFString
+                guard CFPreferencesAppValueIsForced(cfKey, cfDomain),
+                      let value = CFPreferencesCopyAppValue(cfKey, cfDomain) else { continue }
+                managed[key] = value
+            }
+        }
+        
+        guard !managed.isEmpty else { return nil }
+        
+        // Profiles can contain dates/data that JSON cannot represent; check
+        // first, because JSONSerialization raises an exception on bad input.
+        guard JSONSerialization.isValidJSONObject(managed) else {
+            log("Ignoring MDM preferences: values cannot be converted to the JSON configuration format")
             return nil
         }
         
-        // Convert plist dictionary to JSON then decode
         do {
-            let jsonData = try JSONSerialization.data(withJSONObject: dict)
+            let jsonData = try JSONSerialization.data(withJSONObject: managed)
             let decoder = JSONDecoder()
             return try decoder.decode(SetupConfiguration.self, from: jsonData)
         } catch {
@@ -583,12 +638,24 @@ extension SetupConfiguration {
         // Authentication
         if let auth = authentication {
             config.oktaDomain = auth.oktaDomain
+            config.oktaClientId = auth.clientId
             config.allowedDomains = auth.allowedDomains
         }
         
         // User Creation
         if let user = userCreation {
             config.createLocalUser = user.enabled
+            config.localAccountType = user.accountType
+        }
+        
+        // Policies
+        if let policies = policies {
+            config.jamfBinaryPath = policies.jamfBinaryPath
+        }
+        
+        // Advanced
+        if let advanced = advanced {
+            config.debugMode = advanced.debugMode
         }
         
         // UI
@@ -607,7 +674,9 @@ extension SetupConfiguration {
             config.installationItems = setupSteps.map { step in
                 InstallationItem(
                     policyUUID: step.id,
-                    trigger: step.action?.policyTrigger ?? step.action?.policyId ?? step.id,
+                    trigger: step.action?.policyTrigger
+                        ?? step.action?.policyId.map { "\(JamfPolicyTarget.idPrefix)\($0)" }
+                        ?? step.id,
                     name: step.title,
                     description: step.description ?? step.type.rawValue.capitalized,
                     icon: step.icon,
@@ -619,5 +688,16 @@ extension SetupConfiguration {
         }
 
         return config
+    }
+}
+
+// MARK: - Safety Helpers
+extension SetupConfiguration {
+    /// True when any setup step carries inline script text. Inline scripts are
+    /// never executed; scripts must live in the allowlisted scripts folder.
+    var containsInlineScripts: Bool {
+        (setupSteps ?? []).contains { step in
+            !(step.action?.scriptContent ?? "").isEmpty
+        }
     }
 }

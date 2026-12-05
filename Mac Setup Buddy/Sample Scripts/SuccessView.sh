@@ -1,13 +1,12 @@
 #!/bin/sh
+# Example: success / user-info screen
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=app-path.sh
+. "$SCRIPT_DIR/app-path.sh"
 
-#  SuccessView.sh
-#  Mac Setup Buddy
-#
-#  Created by Sebastian Santos on 10/4/25.
-#  
 # Basic success view
-./MacSetupBuddy -user_info
+"$APP" -user-info
 
-# Success with email (limited customization in current parser)
-./MacSetupBuddy -user-info \
-  -email "user@company.com"
+# Success with email
+"$APP" -user-info \
+  -email "user@example.com"

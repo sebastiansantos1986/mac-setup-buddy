@@ -1,22 +1,20 @@
 #!/bin/sh
+# Debug helper: run a view and tee output to debug_output.log
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=app-path.sh
+. "$SCRIPT_DIR/app-path.sh"
 
-#  debug_view.sh
-#  Mac Setup Buddy
-#
-#  Created by Sebastian Santos on 10/4/25.
-#  
-#!/bin/bash
-
-# Debug script with verbose output
-VIEW=$1
-shift
+VIEW=${1:--welcome-screen}
+if [ "$#" -gt 0 ]; then
+  shift
+fi
 
 echo "=== DEBUG MODE ==="
 echo "View: $VIEW"
-echo "Arguments: $@"
+echo "Arguments: $*"
+echo "Binary: $APP"
 echo "=================="
 
-# Run with debug output
-./MacSetupBuddy $VIEW $@ 2>&1 | tee debug_output.log
+"$APP" "$VIEW" "$@" 2>&1 | tee debug_output.log
 
 echo "Exit code: $?"

@@ -45,6 +45,7 @@ private enum PreviewData {
         config.title = "Software Deployment"
         config.subtitle = "Installing 10 of 11 components"
         config.enableLogMonitor = true
+        config.previewMode = true   // simulated installs only
         config.showCountdown = true
         config.autoCloseDelay = 5
         config.installationItems = [

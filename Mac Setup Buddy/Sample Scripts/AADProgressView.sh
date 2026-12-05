@@ -1,23 +1,21 @@
 #!/bin/sh
+# Example: Azure AD progress screen
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=app-path.sh
+. "$SCRIPT_DIR/app-path.sh"
 
-#  AADProgressView.sh
-#  Mac Setup Buddy
-#
-#  Created by Sebastian Santos on 10/4/25.
-#  
 # Basic Azure AD lookup
-./MacSetupBuddy -aad
+"$APP" -aad-progress
 
 # Customized AAD progress
-./MacSetupBuddy -aad-progress \
-  -background blur \
+"$APP" -aad-progress \
+  --enable-blur \
   -message "Searching Azure Active Directory..." \
-  -email "john.smith@company.com" \
+  -email "john.smith@example.com" \
   -aadIcon "magnifyingglass" \
   -progressMessage "Connecting to directory services..." \
   -cancelButton "Cancel Search" \
   -autoProgress true \
   -stepDuration 1.5 \
-  -banner "/path/to/banner.png" \
   -width 650 \
   -height 700

@@ -66,9 +66,13 @@ chmod -R 755 "/Applications/Utilities/Mac Setup Buddy.app"
 
 mkdir -p /Library/Management/Banner
 mkdir -p /Library/Management/Logs
+mkdir -p /Library/Management/MacSetupBuddy/scripts
 chmod 755 /Library/Management
 chmod 755 /Library/Management/Banner
 chmod 755 /Library/Management/Logs
+# Setup scripts are only run from here; keep it root-owned and not writable by others.
+chown -R root:wheel /Library/Management/MacSetupBuddy
+chmod 755 /Library/Management/MacSetupBuddy /Library/Management/MacSetupBuddy/scripts
 
 echo "Mac Setup Buddy installed to: /Applications/Utilities/Mac Setup Buddy.app"
 exit 0
@@ -79,9 +83,10 @@ chmod +x "$SCRIPTS_DIR/postinstall"
 cat > "$SCRIPTS_DIR/preinstall" << 'PREINSTALL'
 #!/bin/bash
 
+# Keep in sync with MACOSX_DEPLOYMENT_TARGET in the Xcode project and the README.
 OS_MAJOR_VERSION="$(sw_vers -productVersion | cut -d. -f1)"
-if [[ "$OS_MAJOR_VERSION" -lt 13 ]]; then
-  echo "ERROR: Requires macOS 13.0 or later"
+if [[ "$OS_MAJOR_VERSION" -lt 14 ]]; then
+  echo "ERROR: Requires macOS 14.0 or later"
   exit 1
 fi
 
@@ -114,6 +119,7 @@ Installed location:
 Created:
 - /Library/Management/Banner
 - /Library/Management/Logs
+- /Library/Management/MacSetupBuddy/scripts (root-owned; setup scripts must live here)
 
 Build:
 - Version: $VERSION
