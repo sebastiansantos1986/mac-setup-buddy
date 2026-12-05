@@ -10,7 +10,7 @@
 //  - Network/WiFi selector
 //  - Multi-line message support with line breaks
 //  - Okta authentication integration
-//  - Local user account creation
+//  - Local user account creation (OpenDirectory, standard by default; see LocalAccountCreator)
 //  - Working Shut Down, Restart, Help buttons
 //
 //  Configuration can come from:
@@ -658,86 +658,67 @@ struct CredentialLoginView: View {
             return
         }
         
+        if let domainError = allowedDomainError(for: username) {
+            showErrorMessage(domainError)
+            return
+        }
+        
         isLoggingIn = true
         showError = false
         
         // Check if Okta validation is enabled
-        if let _ = config.oktaDomain {
+        if let oktaDomain = config.oktaDomain, !oktaDomain.isEmpty {
             // Use OktaAuthManager for authentication with MFA support
             Task {
                 await oktaManager.authenticate(username: username, password: password)
             }
-        } else {
-            // Direct login without Okta
+        } else if config.previewMode {
+            // Preview/demo only: no identity provider is configured.
+            print("Preview mode: skipping identity provider sign-in")
             completeLogin()
+        } else {
+            // Fail closed: never accept credentials that were not verified.
+            isLoggingIn = false
+            showErrorMessage(localizedString("Sign-in is not configured on this Mac. Please contact IT support."))
         }
     }
     
-    private func createLocalUser(username: String, fullName: String) {
-        print("Creating local account...")
+    /// Returns an error message when allowedDomains is set and the username's
+    /// domain is not on the list.
+    private func allowedDomainError(for login: String) -> String? {
+        let allowed = (config.allowedDomains ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !allowed.isEmpty else { return nil }
         
-        // Sanitize username for local account (remove domain if email)
-        // e.g., "sebastian.santos@example.com" → "sebastian.santos"
-        let localUsername = username.contains("@")
-            ? String(username.split(separator: "@").first ?? Substring(username))
-            : username
-        
-        print("Local username will be: \(localUsername)")
-        
-        // Escape special characters for shell
-        func shellEscape(_ string: String) -> String {
-            return string
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "'", with: "'\\''")
+        let parts = login.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "@")
+        guard parts.count == 2, allowed.contains(String(parts[1])) else {
+            return localizedString("Please sign in with your work email address") + " (" + allowed.joined(separator: ", ") + ")"
         }
+        return nil
+    }
+    
+    private func createLocalUser(username: String, fullName: String) {
+        isLoggingIn = true
+        let accountPassword = password
+        let accountType = config.localAccountType
         
-        let escapedUsername = shellEscape(localUsername)
-        let escapedFullName = shellEscape(fullName)
-        let escapedPassword = shellEscape(password)
-        
-        // Use sysadminctl which is the modern way to create users
-        // -admin flag makes the user an administrator
-        let createUserCommand = """
-        /usr/sbin/sysadminctl -addUser '\(escapedUsername)' -fullName '\(escapedFullName)' -password '\(escapedPassword)' -home /Users/'\(escapedUsername)' -shell /bin/zsh -admin
-        """
-        
-        // AppleScript to run with admin privileges
-        let appleScriptSource = """
-        do shell script "\(createUserCommand.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))" with administrator privileges
-        """
-        
-        print("Creating user: \(localUsername)")
-        
-        DispatchQueue.global(qos: .userInitiated).async {
-            var errorInfo: NSDictionary? = nil
-            if let appleScript = NSAppleScript(source: appleScriptSource) {
-                let result = appleScript.executeAndReturnError(&errorInfo)
-                
-                DispatchQueue.main.async {
-                    if let errorInfo = errorInfo {
-                        let errorMessage = errorInfo[NSAppleScript.errorMessage] as? String ?? "Unknown error"
-                        print("User creation error: \(errorMessage)")
-                        
-                        // Check if user already exists
-                        if errorMessage.contains("already exists") || errorMessage.contains("-14") {
-                            print("User \(localUsername) already exists, continuing...")
-                        }
-                        
-                        // Still complete login even if user creation fails
-                        self.completeLogin()
-                    } else {
-                        print("Local user created successfully: \(localUsername)")
-                        if let output = result.stringValue {
-                            print("Output: \(output)")
-                        }
-                        self.completeLogin()
-                    }
-                }
-            } else {
-                DispatchQueue.main.async {
-                    print("Failed to create AppleScript")
-                    self.completeLogin()
-                }
+        Task {
+            do {
+                let shortName = try await LocalAccountCreator.createAccount(
+                    login: username,
+                    fullName: fullName,
+                    password: accountPassword,
+                    accountType: accountType
+                )
+                print("Local \(accountType.rawValue) account ready: \(shortName)")
+                self.isLoggingIn = false
+                self.completeLogin()
+            } catch {
+                // Fail closed: do not continue setup without the account.
+                print("Local account creation failed: \(error.localizedDescription)")
+                self.isLoggingIn = false
+                self.showErrorMessage(error.localizedDescription)
             }
         }
     }
@@ -752,6 +733,8 @@ struct CredentialLoginView: View {
             } else {
                 NSApplication.shared.terminate(nil)
             }
+            // Do not keep the password in memory longer than needed.
+            password = ""
         }
     }
     
@@ -780,7 +763,7 @@ struct CredentialLoginView: View {
                 onShutdown()
             } else {
                 // Execute actual shutdown
-                executeSystemCommand("shut down")
+                performPowerAction(.shutDown)
             }
         }
     }
@@ -801,26 +784,16 @@ struct CredentialLoginView: View {
                 onRestart()
             } else {
                 // Execute actual restart
-                executeSystemCommand("restart")
+                performPowerAction(.restart)
             }
         }
     }
     
-    private func executeSystemCommand(_ command: String) {
-        let script = "tell application \"System Events\" to \(command)"
-        if let appleScript = NSAppleScript(source: script) {
-            var errorInfo: NSDictionary? = nil
-            appleScript.executeAndReturnError(&errorInfo)
-            if let errorInfo = errorInfo {
-                print("System command error: \(errorInfo)")
-                // Fallback: try with shell command
-                let shellScript = command == "shut down"
-                    ? "do shell script \"sudo shutdown -h now\" with administrator privileges"
-                    : "do shell script \"sudo shutdown -r now\" with administrator privileges"
-                if let fallbackScript = NSAppleScript(source: shellScript) {
-                    var fallbackError: NSDictionary? = nil
-                    fallbackScript.executeAndReturnError(&fallbackError)
-                }
+    private func performPowerAction(_ action: SystemPowerAction) {
+        Task {
+            if let error = await SystemPower.perform(action) {
+                print("System power action failed: \(error)")
+                showErrorMessage(error)
             }
         }
     }
@@ -840,7 +813,7 @@ struct CredentialLoginView: View {
         • \(localizedString("Verify your username is correct"))
         • \(localizedString("Make sure Caps Lock is off"))
         
-        \(config.helpContactInfo ?? "IT Support: it-support@company.com")
+        \(config.helpContactInfo ?? localizedString("Please contact your IT department."))
         """
         
         alert.informativeText = helpText

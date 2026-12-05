@@ -122,6 +122,16 @@ struct CommandLineConfig {
     var createLocalUser: Bool? = false           // Create local macOS user after Okta auth
     var helpContactInfo: String? = nil           // Contact info shown in Help dialog
     var allowedDomains: [String]? = nil          // Allowed email domains (e.g., ["company.com"])
+    var oktaClientId: String? = nil              // OIDC client ID for the PKCE web sign-in
+    var localAccountType: UserCreationConfig.AccountType = .standard  // Local account type (standard unless set to admin)
+
+    // Software deployment
+    var simulateInstalls: Bool = false           // Demo/test only: fake install progress (also on in previewMode)
+    var jamfBinaryPath: String? = nil            // Optional override; otherwise auto-detected
+    var policyTimeout: TimeInterval = 1800       // Per-policy timeout in seconds
+
+    // Diagnostics
+    var debugMode: Bool = false
 }
 
 // MARK: - Persistent Blur Actions
