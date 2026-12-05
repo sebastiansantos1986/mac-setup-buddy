@@ -169,77 +169,52 @@ class SetupWizardViewModel: ObservableObject {
     }
     
     private func executePolicyStep(_ step: SetupStepModel) async {
-        guard let trigger = step.config.action?.policyTrigger ?? step.config.action?.policyId else {
+        guard let trigger = step.config.action?.policyTrigger
+                ?? step.config.action?.policyId.map({ "\(JamfPolicyTarget.idPrefix)\($0)" }) else {
             completeCurrentStep()
             return
         }
         
         statusMessage = "Running policy: \(step.config.title)..."
+        let index = currentStepIndex
         
-        let jamfPath = configuration.policies?.jamfBinaryPath ?? "/usr/local/bin/jamf"
-        
-        // Run JAMF policy
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: jamfPath)
-        process.arguments = ["policy", "-event", trigger]
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            
-            if process.terminationStatus == 0 {
-                statusMessage = "\(step.config.title) completed"
-                if step.config.autoAdvance {
-                    completeCurrentStep()
-                }
-            } else {
-                steps[currentStepIndex].status = .failed
-                steps[currentStepIndex].errorMessage = "Policy failed with exit code: \(process.terminationStatus)"
-                isProcessing = false
-            }
-        } catch {
-            steps[currentStepIndex].status = .failed
-            steps[currentStepIndex].errorMessage = error.localizedDescription
-            isProcessing = false
-        }
+        let result = await JamfPolicyRunner.run(
+            JamfPolicyTarget(trigger: trigger),
+            binaryPath: configuration.policies?.jamfBinaryPath,
+            timeout: TimeInterval(step.config.timeout)
+        )
+        handleProcessResult(result, for: step, at: index)
     }
     
     private func executeScriptStep(_ step: SetupStepModel) async {
-        guard let scriptContent = step.config.action?.scriptContent ?? loadScript(from: step.config.action?.scriptPath) else {
-            completeCurrentStep()
-            return
-        }
-        
         statusMessage = "Running: \(step.config.title)..."
+        let index = currentStepIndex
         
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = ["-c", scriptContent]
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            
-            if process.terminationStatus == 0 {
-                statusMessage = "\(step.config.title) completed"
-                if step.config.autoAdvance {
-                    completeCurrentStep()
-                }
-            } else {
-                steps[currentStepIndex].status = .failed
-                steps[currentStepIndex].errorMessage = "Script failed"
-                isProcessing = false
-            }
-        } catch {
-            steps[currentStepIndex].status = .failed
-            steps[currentStepIndex].errorMessage = error.localizedDescription
-            isProcessing = false
-        }
+        // Only root-owned scripts from the allowlisted folder are run; inline
+        // scriptContent is rejected (see ScriptStepRunner).
+        let result = await ScriptStepRunner.run(
+            action: step.config.action,
+            timeout: TimeInterval(step.config.timeout)
+        )
+        handleProcessResult(result, for: step, at: index)
     }
     
-    private func loadScript(from path: String?) -> String? {
-        guard let path = path else { return nil }
-        return try? String(contentsOfFile: path, encoding: .utf8)
+    private func handleProcessResult(_ result: ProcessResult, for step: SetupStepModel, at index: Int) {
+        guard index < steps.count else { return }
+        
+        if result.succeeded {
+            statusMessage = "\(step.config.title) completed"
+            if step.config.autoAdvance {
+                completeCurrentStep()
+            } else {
+                isProcessing = false
+            }
+        } else {
+            steps[index].status = .failed
+            steps[index].errorMessage = result.failureReason
+            statusMessage = "\(step.config.title) failed"
+            isProcessing = false
+        }
     }
     
     private func executeUrlStep(_ step: SetupStepModel) async {
@@ -256,33 +231,11 @@ class SetupWizardViewModel: ObservableObject {
     }
     
     private func executeKeychainStep(_ step: SetupStepModel) async {
-        statusMessage = "Saving credentials to Keychain..."
-        
-        let service = step.config.action?.keychainService ?? "com.sebastiansantos.mac-setup-buddy"
-        
-        // Store credentials in Keychain
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: userCredentials.username,
-            kSecValueData as String: userCredentials.password.data(using: .utf8)!,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
-        ]
-        
-        // Delete existing if present
-        SecItemDelete(query as CFDictionary)
-        
-        // Add new
-        let status = SecItemAdd(query as CFDictionary, nil)
-        
-        if status == errSecSuccess {
-            statusMessage = "Credentials saved"
-            completeCurrentStep()
-        } else {
-            steps[currentStepIndex].status = .failed
-            steps[currentStepIndex].errorMessage = "Failed to save credentials (error: \(status))"
-            isProcessing = false
-        }
+        // Storing the user's identity-provider password is no longer supported.
+        // Remove anything an earlier version saved, then move on.
+        KeychainHelper.removeLegacyStoredPasswords(for: userCredentials.username)
+        statusMessage = "Passwords are no longer stored in the Keychain"
+        skipCurrentStep()
     }
     
     private func executeWaitStep(_ step: SetupStepModel) async {
@@ -298,14 +251,18 @@ class SetupWizardViewModel: ObservableObject {
     
     private func runFinalPolicy() {
         guard let trigger = configuration.policies?.finalPolicy else { return }
+        let binaryPath = configuration.policies?.jamfBinaryPath
         
-        let jamfPath = configuration.policies?.jamfBinaryPath ?? "/usr/local/bin/jamf"
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: jamfPath)
-        process.arguments = ["policy", "-event", trigger]
-        
-        try? process.run()
+        Task {
+            let result = await JamfPolicyRunner.run(
+                JamfPolicyTarget(trigger: trigger),
+                binaryPath: binaryPath,
+                timeout: 1800
+            )
+            if !result.succeeded {
+                statusMessage = "Final policy failed: \(result.failureReason)"
+            }
+        }
     }
 }
 

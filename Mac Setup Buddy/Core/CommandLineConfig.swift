@@ -134,6 +134,25 @@ struct CommandLineConfig {
     var debugMode: Bool = false
 }
 
+// MARK: - Allowed Domains
+extension CommandLineConfig {
+    /// Normalized allowedDomains (lowercased, trimmed, no empties).
+    var normalizedAllowedDomains: [String] {
+        (allowedDomains ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+
+    /// True when allowedDomains is empty or the address's domain is on the list.
+    func isAllowedEmail(_ email: String) -> Bool {
+        let allowed = normalizedAllowedDomains
+        guard !allowed.isEmpty else { return true }
+
+        let parts = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "@")
+        return parts.count == 2 && allowed.contains(String(parts[1]))
+    }
+}
+
 // MARK: - Persistent Blur Actions
 enum PersistentBlurAction: String {
     case none           // No action - use per-window blur (legacy)

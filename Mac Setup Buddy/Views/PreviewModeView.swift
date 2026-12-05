@@ -35,6 +35,7 @@ struct PreviewModeView: View {
 
     private var previewConfig: CommandLineConfig {
         var preview = config
+        preview.previewMode = true   // embedded screens never run real installs
         preview.windowWidth = 940
         preview.windowHeight = 640
         preview.bannerTitle = config.bannerTitle ?? "Mac Setup Buddy"

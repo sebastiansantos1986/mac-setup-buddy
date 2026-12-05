@@ -686,16 +686,9 @@ struct CredentialLoginView: View {
     /// Returns an error message when allowedDomains is set and the username's
     /// domain is not on the list.
     private func allowedDomainError(for login: String) -> String? {
-        let allowed = (config.allowedDomains ?? [])
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
-        guard !allowed.isEmpty else { return nil }
-        
-        let parts = login.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "@")
-        guard parts.count == 2, allowed.contains(String(parts[1])) else {
-            return localizedString("Please sign in with your work email address") + " (" + allowed.joined(separator: ", ") + ")"
-        }
-        return nil
+        guard !config.isAllowedEmail(login) else { return nil }
+        return localizedString("Please sign in with your work email address")
+            + " (" + config.normalizedAllowedDomains.joined(separator: ", ") + ")"
     }
     
     private func createLocalUser(username: String, fullName: String) {

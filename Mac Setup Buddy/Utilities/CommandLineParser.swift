@@ -44,6 +44,13 @@ class CommandLineParser {
             config.validateConfigPath = validateConfigPath
             screen = screenFromString(loadedConfig.ui?.defaultScreen) ?? screen
             print("Loaded JSON configuration")
+        } else if config.configFilePath == nil, config.validateConfigPath == nil,
+                  let deployedConfig = ConfigurationLoader.shared.loadConfigurationIfPresent() {
+            // No --config: fall back to the MDM profile or a deployed config.json.
+            // Explicit CLI flags below still override these values.
+            config = deployedConfig.toCommandLineConfig()
+            screen = screenFromString(deployedConfig.ui?.defaultScreen) ?? screen
+            print("Loaded deployed configuration (MDM profile or config.json)")
         }
 
         if arguments.contains("--preview") || arguments.contains("-preview") ||
@@ -436,7 +443,7 @@ class CommandLineParser {
                     if i + 1 < arguments.count { config.helpContactInfo = arguments[i + 1] }
                 case "-allowedDomains", "--allowedDomains":
                     if i + 1 < arguments.count {
-                        config.allowedDomains = arguments[i + 1].components(separatedBy: ",")
+                        config.allowedDomains = parseDomainList(arguments[i + 1])
                     }
                 default:
                     break
@@ -579,10 +586,36 @@ class CommandLineParser {
                 if i + 1 < arguments.count, let duration = Double(arguments[i + 1]) {
                     config.aadStepDuration = duration
                 }
+            case "-oktaClientId", "--oktaClientId", "-clientId", "--clientId":
+                if i + 1 < arguments.count { config.oktaClientId = arguments[i + 1] }
+            case "-accountType", "--accountType":
+                if i + 1 < arguments.count {
+                    // Anything other than an explicit "admin" creates a standard account.
+                    config.localAccountType = arguments[i + 1].lowercased() == "admin" ? .admin : .standard
+                }
+            case "-allowedDomains", "--allowedDomains":
+                if i + 1 < arguments.count && config.allowedDomains == nil {
+                    config.allowedDomains = parseDomainList(arguments[i + 1])
+                }
+            case "-simulate", "--simulate":
+                // Demo/test only: fake install progress instead of running Jamf policies.
+                config.simulateInstalls = true
+            case "-jamfBinary", "--jamfBinary":
+                if i + 1 < arguments.count { config.jamfBinaryPath = arguments[i + 1] }
+            case "-policyTimeout", "--policyTimeout":
+                if i + 1 < arguments.count, let seconds = TimeInterval(arguments[i + 1]), seconds > 0 {
+                    config.policyTimeout = seconds
+                }
             default:
                 break
             }
         }
+    }
+    
+    private static func parseDomainList(_ value: String) -> [String] {
+        value.components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
     }
     
     // MARK: - Policy Parsing
