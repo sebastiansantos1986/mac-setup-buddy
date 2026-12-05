@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main, macos-setup-buddy]
+  pull_request:
+    branches: [main]
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Run ShellCheck
+        run: |
+          shellcheck -S warning build_package.sh test-popups.sh
+          shellcheck -S warning "Mac Setup Buddy/Sample Scripts/"*.sh
+
+  xcodebuild:
+    name: Xcode build
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Xcode version
+        run: xcodebuild -version
+      - name: Build (unsigned)
+        run: |
+          xcodebuild \
+            -project "Mac Setup Buddy.xcodeproj" \
+            -scheme "Mac Setup Buddy" \
+            -configuration Debug \
+            -destination "platform=macOS" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO \
+            build

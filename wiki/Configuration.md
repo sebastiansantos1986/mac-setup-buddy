@@ -26,7 +26,14 @@ open "Mac Setup Buddy.app" --args --config /Library/Application\ Support/Mac\ Se
 The repository includes:
 
 - `config/mac-setup-buddy.schema.json`
-- `config/sample-config.json`
+- `config/sample-config.json` (production-safe: `previewMode` and `debugMode` are false)
+- `config/sample-config.preview.json` (for local UI review only; do not deploy)
+
+When `--config` is omitted, the app loads a deployed MDM profile or `config.json` if one is present.
+
+Setup scripts must be installed at `/Library/Management/MacSetupBuddy/scripts`, owned by root, and not group- or world-writable. Inline `scriptContent` is not executed.
+
+New local accounts default to standard. Set `userCreation.accountType` to `"admin"` only when that is required.
 
 Use the schema in your editor to validate keys and catch typos before deployment.
 

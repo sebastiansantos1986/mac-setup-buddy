@@ -1,17 +1,16 @@
 #!/bin/sh
+# Example: notification screen
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=app-path.sh
+. "$SCRIPT_DIR/app-path.sh"
 
-#  NotificationView.sh
-#  Mac Setup Buddy
-#
-#  Created by Sebastian Santos on 10/4/25.
-#  
 # Basic notification
-./MacSetupBuddy -notification
+"$APP" -notification
 
-# Custom notification (not fully implemented in parser, but structure exists)
-./MacSetupBuddy -notification \
-  -background blur \
-  -notificationTitle "Security Update Required" \
-  -notificationMessage "Critical security patches are available" \
-  -notificationIcon "exclamationmark.shield.fill" \
-  -notificationButtons "Update Now,Remind Later"
+# Custom notification
+"$APP" -notification \
+  --enable-blur \
+  -title "Security Update Required" \
+  -message "Critical security patches are available" \
+  -icon "exclamationmark.shield.fill" \
+  -buttons "Update Now,Remind Later"

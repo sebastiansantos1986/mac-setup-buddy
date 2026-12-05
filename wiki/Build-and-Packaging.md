@@ -1,5 +1,10 @@
 # Build and Packaging
 
+## Requirements
+
+- macOS 14.0 or later
+- Xcode 15 or later
+
 ## Build In Xcode
 
 Open:

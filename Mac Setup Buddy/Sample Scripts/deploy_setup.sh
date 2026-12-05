@@ -1,44 +1,38 @@
 #!/bin/sh
+# Example production-style flow. Edit banner path and messaging for your org.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=app-path.sh
+. "$SCRIPT_DIR/app-path.sh"
 
-#  deploy_setup.sh
-#  Mac Setup Buddy
-#
-#  Created by Sebastian Santos on 10/4/25.
-#  
-#!/bin/bash
-
-# Production deployment flow
-BANNER="/Library/Company/Resources/banner.png"
-USER_EMAIL=$(osascript -e 'text returned of (display dialog "Enter your email:" default answer "")')
+BANNER="/Library/Management/Banner/banner.png"
 
 # Step 1: Welcome
-./MacSetupBuddy -welcome-screen \
-  -background blur \
+"$APP" -welcome-screen \
+  --enable-blur \
   -banner "$BANNER" \
   -title "Mac Setup Buddy" \
   -message "Welcome! Your device will be configured for secure access."
 
 # Step 2: Capture email
-EMAIL=$(./MacSetupBuddy -email-prompt \
-  -background blur \
+EMAIL=$("$APP" -email-prompt \
+  --enable-blur \
   -banner "$BANNER" \
-  -placeholder "@example.com")
+  -placeholder "user@example.com")
 
 # Step 3: AAD Lookup
-./MacSetupBuddy -aad-progress \
-  -background blur \
+"$APP" -aad-progress \
+  --enable-blur \
   -email "$EMAIL" \
   -autoProgress true
 
-# Step 4: JAMF Installation
-./MacSetupBuddy -jamf-policy \
-  -background blur \
-  -enableLogMonitor true \
+# Step 4: JAMF Installation (runs real policies; requires root)
+"$APP" -jamf-policy \
+  --enable-blur \
   -autoCloseDelay 10
 
 # Step 5: Completion
-./MacSetupBuddy -completion \
-  -background blur \
+"$APP" -completion \
+  --enable-blur \
   -email "$EMAIL" \
   -userName "$(id -F)" \
   -deviceName "$(scutil --get ComputerName)" \

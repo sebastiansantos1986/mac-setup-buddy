@@ -1,13 +1,11 @@
 #!/bin/sh
+# Example: this flag is not mapped in CommandLineParser; kept as a reference.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=app-path.sh
+. "$SCRIPT_DIR/app-path.sh"
 
-#  FullscreenLockView.sh
-#  Mac Setup Buddy
-#
-#  Created by Sebastian Santos on 10/4/25.
-#  
-# This view isn't directly mapped in CommandLineParser
-# but could be invoked with custom flags:
-./MacSetupBuddy -fullscreen-lock \
-  -background blur \
-  -title "Security Compliance Check" \
-  -message "Verifying device compliance..."
+# "$APP" -fullscreen-lock --enable-blur \
+#   -title "Security Compliance Check" \
+#   -message "Verifying device compliance..."
+echo "Fullscreen lock is not a mapped screen. Use --screen welcome or another documented flag."
+echo "Binary: $APP"

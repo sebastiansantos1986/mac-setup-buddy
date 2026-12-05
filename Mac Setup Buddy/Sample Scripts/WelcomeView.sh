@@ -1,23 +1,21 @@
-#
-//  WelcomeView.sh
-//  Mac Setup Buddy
-//
-//  Created by Sebastian Santos on 10/4/25.
-//
+#!/bin/sh
+# Example: welcome screen
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=app-path.sh
+. "$SCRIPT_DIR/app-path.sh"
 
 # Basic welcome screen
-./MacSetupBuddy -welcome-screen
+"$APP" -welcome-screen
 
 # Welcome with blur background
-./MacSetupBuddy -welcome-screen -background blur
+"$APP" -welcome-screen --enable-blur
 
 # Fully customized welcome
-./MacSetupBuddy -welcome-screen \
-  -background blur \
+"$APP" -welcome-screen \
+  --enable-blur \
   -title "Welcome to Mac Setup Buddy" \
   -subtitle "Enterprise Security Setup" \
   -message "Hello! Let's configure your Mac for secure access." \
-  -banner "/path/to/banner.png" \
   -bannerTitle "Mac Setup Buddy" \
   -bannerSubtitle "Security. Simplified." \
   -welcomeIcon "shield.fill" \
